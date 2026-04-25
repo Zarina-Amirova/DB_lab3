@@ -1,0 +1,92 @@
+Timing is on.
+=== AFTER INDEXES ===
+SET
+Time: 3.182 ms
+SET
+Time: 0.176 ms
+ANALYZE
+Time: 289.360 ms
+--- Q1: Фильтрация + сортировка (поиск заказов пользователя) ---
+                                                                     QUERY PLAN                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=42.71..42.74 rows=10 width=54) (actual time=2.113..2.154 rows=11 loops=1)
+   Buffers: shared hit=15
+   InitPlan 1 (returns $0)
+     ->  Limit  (cost=0.00..0.02 rows=1 width=16) (actual time=0.163..0.209 rows=1 loops=1)
+           Buffers: shared hit=1
+           ->  Seq Scan on users  (cost=0.00..204.00 rows=10000 width=16) (actual time=0.152..0.153 rows=1 loops=1)
+                 Buffers: shared hit=1
+   ->  Sort  (cost=42.69..42.72 rows=10 width=54) (actual time=2.042..2.054 rows=11 loops=1)
+         Sort Key: o.created_at DESC
+         Sort Method: quicksort  Memory: 26kB
+         Buffers: shared hit=15
+         ->  Bitmap Heap Scan on orders o  (cost=4.50..42.53 rows=10 width=54) (actual time=1.177..1.254 rows=11 loops=1)
+               Recheck Cond: (user_id = $0)
+               Heap Blocks: exact=11
+               Buffers: shared hit=15
+               ->  Bitmap Index Scan on idx_orders_user_id_created_at  (cost=0.00..4.49 rows=10 width=0) (actual time=0.780..0.780 rows=11 loops=1)
+                     Index Cond: (user_id = $0)
+                     Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=53 read=3
+ Planning Time: 12.442 ms
+ Execution Time: 3.485 ms
+(22 rows)
+
+Time: 25.031 ms
+--- Q2: Фильтрация по статусу + диапазону дат ---
+                                                                                            QUERY PLAN                                                                                            
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=2319.99..2324.95 rows=1987 width=54) (actual time=2.083..2.222 rows=2068 loops=1)
+   Sort Key: created_at
+   Sort Method: quicksort  Memory: 258kB
+   Buffers: shared hit=931
+   ->  Bitmap Heap Scan on orders o  (cost=61.75..2211.13 rows=1987 width=54) (actual time=0.408..1.411 rows=2068 loops=1)
+         Recheck Cond: ((status = 'paid'::text) AND (created_at >= '2024-06-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2024-07-01 00:00:00+00'::timestamp with time zone))
+         Heap Blocks: exact=920
+         Buffers: shared hit=931
+         ->  Bitmap Index Scan on idx_orders_status_created_at  (cost=0.00..61.26 rows=1987 width=0) (actual time=0.312..0.313 rows=2068 loops=1)
+               Index Cond: ((status = 'paid'::text) AND (created_at >= '2024-06-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2024-07-01 00:00:00+00'::timestamp with time zone))
+               Buffers: shared hit=11
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 1.058 ms
+ Execution Time: 2.369 ms
+(15 rows)
+
+Time: 5.664 ms
+--- Q3: JOIN + GROUP BY (анализ продаж) ---
+                                                                                                             QUERY PLAN                                                                                                             
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=8403.66..8403.69 rows=10 width=119) (actual time=61.391..61.483 rows=10 loops=1)
+   Buffers: shared hit=2160
+   ->  Sort  (cost=8403.66..8428.66 rows=10000 width=119) (actual time=61.389..61.479 rows=10 loops=1)
+         Sort Key: (sum(o.total_amount)) DESC
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=2160
+         ->  GroupAggregate  (cost=7602.37..8187.57 rows=10000 width=119) (actual time=43.381..59.471 rows=9877 loops=1)
+               Group Key: u.id
+               Buffers: shared hit=2160
+               ->  Sort  (cost=7602.37..7711.17 rows=43520 width=70) (actual time=41.616..45.025 rows=43511 loops=1)
+                     Sort Key: u.id, o.id
+                     Sort Method: quicksort  Memory: 5619kB
+                     Buffers: shared hit=2160
+                     ->  Hash Join  (cost=329.00..4249.28 rows=43520 width=70) (actual time=3.431..24.512 rows=43511 loops=1)
+                           Hash Cond: (o.user_id = u.id)
+                           Buffers: shared hit=2160
+                           ->  Seq Scan on orders o  (cost=0.00..3806.00 rows=43520 width=39) (actual time=0.637..12.523 rows=43511 loops=1)
+                                 Filter: ((created_at >= '2024-01-01 00:00:00+00'::timestamp with time zone) AND (created_at < '2025-01-01 00:00:00+00'::timestamp with time zone) AND (status = ANY ('{paid,completed}'::text[])))
+                                 Rows Removed by Filter: 56489
+                                 Buffers: shared hit=2056
+                           ->  Hash  (cost=204.00..204.00 rows=10000 width=47) (actual time=2.283..2.314 rows=10000 loops=1)
+                                 Buckets: 16384  Batches: 1  Memory Usage: 909kB
+                                 Buffers: shared hit=104
+                                 ->  Seq Scan on users u  (cost=0.00..204.00 rows=10000 width=47) (actual time=0.010..0.813 rows=10000 loops=1)
+                                       Buffers: shared hit=104
+ Planning:
+   Buffers: shared hit=69
+ Planning Time: 10.534 ms
+ Execution Time: 62.866 ms
+(29 rows)
+
+Time: 77.274 ms
